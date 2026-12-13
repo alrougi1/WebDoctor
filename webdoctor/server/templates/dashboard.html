@@ -8,29 +8,39 @@
 <header>
 <div class="brand-center">
 <div class="logo"><img class="brand-mark" src="/static/webdoctor-emblem.svg" alt="WebDoctor emblem"><span>WebDoctor</span></div>
-<div class="sub">Automated website testing + root-cause diagnostics with multiple AI providers</div>
+<div class="sub">Check a website for broken links, browser errors, and slow pages.</div>
 </div>
 <div class="sub version">v{{ tool_version }}</div>
 </header>
 
 <div class="box">
 <form id="f">
-<div class="row">
-<input class="url" id="u" type="text" placeholder="https://your-site.com" required value="https://example.com">
+<label for="u">Website URL</label>
+<div class="row" style="margin-top:6px">
+<input class="url" id="u" type="text" inputmode="url" placeholder="https://your-site.com" required>
 <button id="go" type="submit">Run Diagnosis</button>
 </div>
-<div class="row" style="margin-top:12px">
-<label class="chk"><input type="checkbox" id="cb_b" checked> Headless browser (JS errors & perf)</label>
-<label class="chk"><input type="checkbox" id="cb_monkey"> Hard monkey test (seeded browser chaos)</label>
-<label class="chk"><input type="checkbox" id="cb_l" checked> Crawl broken links</label>
-<label class="chk"><input type="checkbox" id="cb_ai" checked> AI root-cause diagnosis</label>
-<label class="chk"><input type="checkbox" id="cb_pdf" checked> Generate PDF</label>
-</div>
-
+<p class="sub">Use only websites you own or have permission to test.</p>
 <div class="details">
 <details>
-<summary>Hard monkey test options (deterministic browser chaos)</summary>
+<summary>Test and report settings</summary>
+<div style="margin-top:8px"><label for="expected_path">Expected final path (optional)</label>
+<input id="expected_path" type="text" maxlength="256" placeholder="/dashboard" aria-describedby="expected_path_help">
+<p class="sub" id="expected_path_help">Checks where the browser lands on the same origin. Leave blank to skip. Use without login.</p>
+<label for="expected_text">Expected visible text (optional)</label>
+<input id="expected_text" type="text" maxlength="160" placeholder="Our products" aria-describedby="expected_text_help">
+<p class="sub" id="expected_text_help">Checks for an exact visible match. Only the outcome goes in the report. Use without login.</p>
+</div>
+<div class="row" style="margin-top:10px">
+<label class="chk"><input type="checkbox" id="cb_b" checked> Check browser errors and performance</label>
+<label class="chk"><input type="checkbox" id="cb_l" checked> Check links and resources</label>
+<label class="chk"><input type="checkbox" id="cb_pdf" checked> Generate PDF</label>
+</div>
+</details>
+<details>
+<summary>Advanced browser interaction test</summary>
 <div style="margin-top:10px">
+<label class="chk"><input type="checkbox" id="cb_monkey"> Enable reproducible browser interactions</label>
 <div class="row">
 <label class="chk">Seed <input type="number" id="monkey_seed" value="20261124" style="width:150px"></label>
 <label class="chk">Actions <input type="number" id="monkey_actions" value="200" min="1" max="500" style="width:110px"></label>
@@ -42,22 +52,23 @@
 </details>
 
 <details>
-<summary>AI provider & model (ChatGPT / Gemini / Claude / comparison)</summary>
+<summary>Optional AI explanation</summary>
 <div style="margin-top:10px">
+<label class="chk"><input type="checkbox" id="cb_ai"> Use an AI provider to explain findings</label>
 <div class="row">
-<select id="ai_p">
-<option value="sandbox" selected>Sandbox built-in (OpenAI-compatible) -- free/cheap</option>
+<select id="ai_p" aria-label="AI provider">
+<option value="sandbox" selected>Managed sandbox (OpenAI-compatible)</option>
 <option value="openai">OpenAI direct (api.openai.com) -- your key</option>
 <option value="anthropic">Anthropic Claude -- your key</option>
 <option value="gemini">Google Gemini direct -- your key</option>
 </select>
-<select id="ai_m" style="min-width:260px"></select>
-<label class="chk"><input type="checkbox" id="cb_cmp"> Multi-AI compare (GPT-6 Luna + Gemini 3.8 Flash together)</label>
+<select id="ai_m" aria-label="AI model" style="min-width:260px"></select>
+<label class="chk"><input type="checkbox" id="cb_cmp"> Compare two managed sandbox models</label>
 </div>
 <div class="row" style="margin-top:8px">
 <input type="password" id="ai_k" placeholder="API key (optional; without one a rule-based summary is used)" style="flex:1">
 </div>
-<div class="modelnote">Tip: leave defaults for a verified model. Without an API key WebDoctor uses the deterministic rule-based summary; custom AI base URLs are intentionally not accepted by the dashboard.</div>
+<div class="modelnote">If enabled, diagnostic details may be sent to the selected provider. With this option off, WebDoctor explains findings locally.</div>
 </div>
 </details>
 
@@ -81,8 +92,12 @@
 </form>
 
 <div id="prog" style="display:none;margin-top:16px">
-<div class="pmsg" id="pmsg">Starting...</div>
-<div class="pbar"><div class="pfill" id="pfill"></div></div>
+<ol class="inspection-stages" aria-label="Inspection stages">
+<li data-stage="connect">Connect</li><li data-stage="page">Review page</li>
+<li data-stage="browser">Check links &amp; browser</li><li data-stage="report">Prepare report</li>
+</ol>
+<div class="pmsg" id="pmsg" role="status" aria-atomic="true">Waiting to start</div>
+<div class="pbar" id="pbar" role="progressbar" aria-label="Website inspection" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="pfill" id="pfill"></div></div>
 </div>
 </div>
 
@@ -110,8 +125,20 @@
 </div>
 
 <div class="diag box" id="diag" style="display:none">
-<div style="display:flex;justify-content:space-between;align-items:center"><strong>Executive Diagnosis</strong><span class="sub" id="modelused"></span></div>
+<div style="display:flex;justify-content:space-between;align-items:center"><strong>What WebDoctor found</strong><span class="sub" id="modelused"></span></div>
 <pre id="diagbody"></pre>
+</div>
+
+<div class="box" id="navigation-result" hidden>
+<strong>Expected browser location</strong>
+<p id="navigation-status"></p>
+<p>Expected: <code id="navigation-expected"></code></p>
+<p>Observed: <code id="navigation-observed"></code></p>
+</div>
+
+<div class="box" id="visible-text-result" hidden>
+<strong>Expected visible text</strong>
+<p id="visible-text-status"></p>
 </div>
 
 <div class="box" id="issuesbox" style="display:none">

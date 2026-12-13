@@ -22,6 +22,22 @@
 
 ---
 
+On the dashboard, enter a website you own or have permission to test and select
+**Run Diagnosis**. The default explanation runs locally; a provider can be
+enabled under **Optional AI explanation**. Independent browser, link and
+console observations for the same failed HTTP status and resource URL appear as
+one issue in the summary and are scored once. The JSON report keeps the original
+suites and observations under `check_results`.
+
+For a simple redirect check, set **Expected final path** under **Test and report
+settings**. For example, run your staging URL and enter **/dashboard**. The
+report compares the expected and observed origin and exact path, ignoring query
+parameters and fragments. It never navigates to the expected path separately.
+This optional check requires the browser suite and is for logged-out visits.
+You can also enter **Expected visible text**, such as **Our products**. The
+check looks for an exact visible match and keeps only the outcome in its
+report, not the searched text or any corresponding page text.
+
 ## 1. Multi-AI diagnosis (ChatGPT, Gemini, Claude, and more)
 
 Choose your AI provider per run — or **compare multiple models side by side** in one report (each model's diagnosis is shown side by side for you to reconcile):

@@ -197,6 +197,11 @@ def generate_html(report: TestReport) -> str:
         sev = it.severity
         color, bg = SEV_COLORS.get(sev, ("#64748b", "#f1f5f9"))
         detail_lines = _esc(it.detail).replace("\n", "<br>")
+        observations = it.extra.get("occurrences", 1)
+        observations_html = (
+            f'<p class="issue-sum">Grouped from {observations} observations.</p>'
+            if isinstance(observations, int) and observations > 1 else ""
+        )
         cards.append(f"""
         <article class="issue-card" data-severity="{_esc(sev.value)}" data-cat="{_esc(it.category)}">
           <div class="issue-head" onclick="this.parentElement.classList.toggle('open')">
@@ -206,6 +211,7 @@ def generate_html(report: TestReport) -> str:
             <span class="chevron" aria-hidden="true">&#9662;</span>
           </div>
           <p class="issue-sum">{_esc(it.summary)}</p>
+          {observations_html}
           <div class="issue-drawer">
             {f'<div class="box detail-box"><strong>Technical detail</strong><pre>{detail_lines}</pre></div>' if it.detail else ''}
             {f'<div class="box how-box"><strong>How the error happened</strong><p>{_esc(it.how_it_happened)}</p></div>' if it.how_it_happened else ''}
@@ -223,6 +229,22 @@ def generate_html(report: TestReport) -> str:
         <td>{cr.duration_ms} ms</td>
         <td>{len(cr.issues)}</td>
       </tr>""" for cr in report.check_results)
+
+    nav = report.metrics.get("navigation_expectation")
+    nav_html = (
+        '<section class="box"><h2>Expected browser location</h2>'
+        f'<p>{_esc(nav["status"].replace("skipped", "not checked").capitalize())}</p>'
+        f'<p>Expected: <code>{_esc(nav["expected"])}</code></p>'
+        f'<p>Observed: <code>{_esc(nav["observed"] or "No browser location available")}</code></p>'
+        '</section>' if nav else ""
+    )
+
+    text_check = report.metrics.get("visible_text_expectation")
+    if text_check:
+        text_status = {"passed": "Visible match found.", "failed": "No visible match found."}.get(
+            text_check["status"], "Not checked."
+        )
+        nav_html += f'<section class="box"><h2>Expected visible text</h2><p>{_esc(text_status)}</p></section>'
 
     # Timing bars
     timing_items = [
@@ -356,6 +378,7 @@ footer{{margin-top:60px;text-align:center;color:var(--mut);font-size:13px;border
 {_environment_section(report)}
 
 <section class="sec">
+  {nav_html}
   <h2>Check Suites</h2>
   <table>
     <thead><tr><th>Suite</th><th>Status</th><th>Duration</th><th>Issues</th></tr></thead>

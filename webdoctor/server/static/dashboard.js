@@ -39,10 +39,13 @@ document.getElementById('f').addEventListener('submit', async e=>{
   e.preventDefault();
   const go=document.getElementById('go'); go.disabled=true;
   const prog=document.getElementById('prog'); prog.style.display='block';
+  showProgress(0, 'Starting inspection…', true);
   hideResults();
   const body={
     url: document.getElementById('u').value,
     browser: document.getElementById('cb_b').checked,
+    expected_path: document.getElementById('expected_path').value.trim() || null,
+    expected_text: document.getElementById('expected_text').value.trim() || null,
     links: document.getElementById('cb_l').checked,
     ai: document.getElementById('cb_ai').checked,
     ai_provider: document.getElementById('ai_p').value,
@@ -61,9 +64,19 @@ document.getElementById('f').addEventListener('submit', async e=>{
     monkey_delay_ms: parseInt(document.getElementById('monkey_delay').value,10)||0,
     monkey_navigation: document.getElementById('monkey_nav').checked,
   };
-  const res=await apiFetch('/api/diagnose',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
-  const {job_id}=await res.json();
-  poll(job_id);
+  try{
+    const res=await apiFetch('/api/diagnose',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    const result=await res.json();
+    if(!res.ok || !result.job_id){
+      throw new Error(typeof result.detail==='string'?result.detail:'The inspection could not start.');
+    }
+    await poll(result.job_id);
+  }catch(err){
+    const percent=Number(document.getElementById('pbar').getAttribute('aria-valuenow'));
+    showProgress(percent, err.message || 'The inspection stopped.', false);
+  }finally{
+    go.disabled=false;
+  }
 });
 
 async function testLogin(){
@@ -79,19 +92,42 @@ async function testLogin(){
   }catch(e){ msg.className='errmsg'; msg.textContent='Login test failed: '+e; }
 }
 
+function showProgress(percent, message, running){
+  const value=Math.min(100,Math.max(0,Number(percent)||0));
+  const current=value>=90?'report':value>=55?'browser':value>=20?'page':value>=5?'connect':null;
+  document.getElementById('prog').dataset.running=String(running);
+  document.querySelectorAll('.inspection-stages [data-stage]').forEach(step=>{
+    if(step.dataset.stage===current) step.setAttribute('aria-current','step');
+    else step.removeAttribute('aria-current');
+  });
+  const status=document.getElementById('pmsg');
+  const display=running?message+' ('+value+'%)':message;
+  if(status.textContent!==display) status.textContent=display;
+  document.getElementById('pbar').setAttribute('aria-valuenow',String(value));
+  document.getElementById('pfill').style.width=value+'%';
+}
+
 async function poll(id){
   for(let i=0;i<180;i++){
     await new Promise(r=>setTimeout(r,1000));
-    const r=await apiFetch('/api/progress/'+id); const d=await r.json();
-    document.getElementById('pmsg').textContent=(d.message||'')+' ('+ (d.percent||0)+'%)';
-    document.getElementById('pfill').style.width=(d.percent||0)+'%';
-    if(d.status==='completed'){ render(id,d.report); break; }
-    if(d.status==='failed'){ document.getElementById('pmsg').textContent='Failed: '+(d.message||''); break; }
+    const r=await apiFetch('/api/progress/'+id);
+    if(!r.ok) throw new Error('Could not refresh the inspection status.');
+    const d=await r.json();
+    if(d.status==='completed'){
+      showProgress(d.percent,'Report ready.',false);
+      render(id,d.report);
+      return;
+    }
+    if(d.status==='failed'){
+      showProgress(d.percent,'Inspection stopped: '+(d.message||'Unknown error.'),false);
+      return;
+    }
+    showProgress(d.percent,d.percent===100?'Saving reports…':(d.message||'Waiting to start…'),true);
   }
-  document.getElementById('go').disabled=false;
+  throw new Error('WebDoctor stopped waiting, but the inspection may still be running.');
 }
 
-function hideResults(){ document.getElementById('hero').style.display='none'; document.getElementById('diag').style.display='none'; document.getElementById('issuesbox').style.display='none'; clearExports(); }
+function hideResults(){ document.getElementById('hero').style.display='none'; document.getElementById('diag').style.display='none'; document.getElementById('issuesbox').style.display='none'; document.getElementById('navigation-result').hidden=true; document.getElementById('visible-text-result').hidden=true; clearExports(); }
 
 function setExportMsg(text, cls){
   const el=document.getElementById('exportmsg');
@@ -160,6 +196,20 @@ function render(id, rep){
   document.getElementById('smonkey').textContent=ms.actions_executed||0;
   document.getElementById('sdur').textContent=((rep.duration_ms||0)/1000).toFixed(1)+'s';
   setupExports(id, rep);
+  const nav=(rep.metrics||{}).navigation_expectation;
+  if(nav){
+    document.getElementById('navigation-status').textContent=
+      ({passed:'Passed',failed:'Failed',skipped:'Not checked'})[nav.status]||'Not checked';
+    document.getElementById('navigation-expected').textContent=nav.expected;
+    document.getElementById('navigation-observed').textContent=nav.observed||'No browser location available';
+    document.getElementById('navigation-result').hidden=false;
+  }
+  const textCheck=(rep.metrics||{}).visible_text_expectation;
+  if(textCheck){
+    document.getElementById('visible-text-status').textContent=
+      ({passed:'Passed: a visible match was found.',failed:'Failed: no visible match was found.'})[textCheck.status]||'Not checked.';
+    document.getElementById('visible-text-result').hidden=false;
+  }
 
   if(rep.ai_summary){ const d=document.getElementById('diag'); d.style.display='block';
     document.getElementById('diagbody').textContent=rep.ai_summary; }
@@ -182,6 +232,8 @@ function render(id, rep){
     if(it.how_it_happened) html+='<p><b>How it happened:</b> '+esc(it.how_it_happened)+'</p>';
     if(it.reproduction) html+='<p><b>Reproduce:</b> <code>'+esc(it.reproduction)+'</code></p>';
     if(it.fix) html+='<p><b>Fix:</b> '+esc(it.fix)+'</p>';
+    const observations = Number((it.extra || {}).occurrences);
+    if(observations > 1) html+='<p>Grouped from '+esc(String(observations))+' observations.</p>';
     if(it.detail) html+='<p class="sub" style="white-space:pre-wrap">'+esc(it.detail)+'</p>';
     body.innerHTML=html;
     head.onclick=()=>{ body.style.display = body.style.display==='block'?'none':'block'; };

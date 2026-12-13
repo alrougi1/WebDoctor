@@ -38,6 +38,23 @@ def test_dashboard_renders_and_static_assets_load(client):
     assert client.get("/api/progress/unknown-job", headers=AUTH).status_code == 404
 
 
+def test_start_screen_has_clear_url_field_and_local_explanation_by_default(client):
+    html = client.get("/").text
+    assert '<label for="u">Website URL</label>' in html
+    assert 'value="https://example.com"' not in html
+    assert 'Use only websites you own or have permission to test.' in html
+    before, after = html.split('<summary>Optional AI explanation</summary>')
+    assert 'id="cb_ai"' not in before
+    assert '<input type="checkbox" id="cb_ai">' in after
+    assert 'diagnostic details may be sent' in after
+    assert 'aria-label="Inspection stages"' in html
+    assert 'role="progressbar"' in html
+    assert 'data-stage="connect"' in html and 'data-stage="report"' in html
+    assert 'Expected final path (optional)' in html and 'id="navigation-result" hidden' in html
+    assert 'prefers-reduced-motion' in client.get("/static/dashboard.css").text
+    assert 'showProgress(d.percent' in client.get("/static/dashboard.js").text
+
+
 def test_progress_exposes_only_whitelisted_fields(client):
     server_app.jobs["abc123def456"] = {
         "status": "running",

@@ -140,6 +140,7 @@ def run_http_check(url: str, timeout: int = DEFAULT_TIMEOUT, verify: bool = True
             how_it_happened=_explain_5xx(status_code),
             reproduction=f"curl -i {quote(url)}",
             fix=_fix_5xx(status_code),
+            extra={"url": resp.url, "http_status": status_code},
             evidence=(_redact(resp.text) if "text/html" in resp.headers.get("Content-Type", "") else None),
         ))
     elif status_code >= 400:
@@ -156,6 +157,7 @@ def run_http_check(url: str, timeout: int = DEFAULT_TIMEOUT, verify: bool = True
             how_it_happened=_explain_4xx(status_code),
             reproduction=f"curl -i {quote(url)}",
             fix=_fix_4xx(status_code),
+            extra={"url": resp.url, "http_status": status_code},
         ))
 
     # Response time

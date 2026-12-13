@@ -5,6 +5,7 @@ from dataclasses import dataclass, field, asdict, replace
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urldefrag
 import json
 import re
 
@@ -44,7 +45,7 @@ _URL_RE = re.compile(r"https?://[^\s'\"<>]+")
 def _issue_target_url(issue: "Issue") -> str:
     explicit = issue.extra.get("url")
     if explicit:
-        return str(explicit).rstrip(".,);")
+        return str(explicit)
     match = _URL_RE.search(f"{issue.summary} {issue.detail}")
     return match.group(0).rstrip(".,);") if match else ""
 
@@ -57,11 +58,19 @@ def _root_cause_key(issue: "Issue") -> Tuple[str, str, str]:
     HTTP status on the same URL.
     """
     base = _INDEX_SUFFIX_RE.sub("", issue.id.upper())
+    target = _issue_target_url(issue)
+    observed_status = issue.extra.get("http_status")
+    if isinstance(observed_status, int) and 400 <= observed_status <= 599 and target:
+        return ("http_status", f"HTTP_{observed_status}", urldefrag(target).url)
+    # Keep accepting older issue producers without structured observations.
     status_match = _STATUS_RE.search(f"{issue.summary} {issue.detail}")
-    status = status_match.group(1) if status_match else None
-    if status and base.startswith(("HTTP_", "LINK_", "NET_")):
-        return ("http_status", f"HTTP_{status}", _issue_target_url(issue))
-    return (issue.category, base, _issue_target_url(issue))
+    if observed_status is None and status_match and base.startswith(("HTTP_", "LINK_", "NET_")):
+        return ("http_status", f"HTTP_{status_match.group(1)}", urldefrag(target).url)
+    # Indexed browser errors carry independent messages/stacks. An empty URL
+    # alone is not evidence that two console or runtime errors are the same.
+    if base in ("JS_RUNTIME", "JS_CONSOLE"):
+        return (issue.category, issue.id.upper(), target)
+    return (issue.category, base, target)
 
 
 @dataclass

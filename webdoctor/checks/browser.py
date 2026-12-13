@@ -2,15 +2,31 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 from typing import List, Dict, Any, Optional
-from urllib.parse import urlparse
+from urllib.parse import urldefrag, urlparse
 
 from playwright.sync_api import sync_playwright, Error as PlaywrightError
 
 from webdoctor.models import CheckResult, CheckStatus, Issue, Severity
 from webdoctor.config import DEFAULT_USER_AGENT, MAX_PAGE_WAIT_MS
 from webdoctor.shell import quote
+
+_RESOURCE_CONSOLE_STATUS = re.compile(
+    r"Failed to load resource: the server responded with a status of ([45]\d{2})(?: \([^\r\n]*\))?"
+)
+
+
+def _corroborated_console_status(message, network_statuses):
+    """Return a status only for a native browser message with exact network evidence."""
+    match = _RESOURCE_CONSOLE_STATUS.fullmatch(message.get("text", ""))
+    url = message.get("url", "")
+    if not match or not url or not message.get("native_resource_message"):
+        return None
+    status = int(match.group(1))
+    return status if (urldefrag(url).url, status) in network_statuses else None
+
 
 SURVEY_TRACKER_SIGNATURES = [
     ("Hotjar (user feedback & surveys)", "hotjar.com"),
@@ -68,6 +84,7 @@ def run_browser_check(
     timeout_ms: int = MAX_PAGE_WAIT_MS,
     session_path: Optional[str] = None,
     ignore_https_errors: bool = False,
+    expected_text: Optional[str] = None,
 ) -> CheckResult:
     issues: List[Issue] = []
     metrics: Dict[str, Any] = {}
@@ -80,6 +97,7 @@ def run_browser_check(
     final_url = url
     page_title = ""
     dismissed_overlay = False
+    expected_text_visible = None
 
     t_start = time.perf_counter()
 
@@ -113,6 +131,8 @@ def run_browser_check(
                     "type": msg.type,
                     "text": msg.text,
                     "location": f"{msg.location.get('url','')}:{msg.location.get('lineNumber','')}",
+                    "url": msg.location.get("url", ""),
+                    "native_resource_message": not msg.args,
                 }),
             )
 
@@ -193,6 +213,17 @@ def run_browser_check(
             # Dismiss intrusive survey / feedback / cookie popups so the test sees real content
             page.wait_for_timeout(400)
             dismissed_overlay = _dismiss_overlays(page)
+            if expected_text:
+                try:
+                    exact = page.get_by_text(expected_text, exact=True)
+                    match_count = exact.count()
+                    if any(exact.nth(i).is_visible() for i in range(min(match_count, 50))):
+                        expected_text_visible = True
+                    elif match_count <= 50:
+                        expected_text_visible = False
+                except PlaywrightError:
+                    # Do not disclose locator/page text or score a runner error.
+                    pass
 
             # Performance timing via browser PerformanceNavigationTiming API
             perf = {}
@@ -271,19 +302,33 @@ def run_browser_check(
             source="rule",
         ))
 
-    # 2. Console errors (distinct from pageerror: logged via console.error)
+    # 2. Console errors; native resource failures may corroborate network evidence.
+    network_statuses = {
+        (urldefrag(r["url"]).url, r["status"])
+        for r in failed_requests if r.get("url") and r.get("status")
+    }
     console_errors = [m for m in console_messages if m.get("type") in ("error", "assert")]
     for k, cm in enumerate(console_errors[:6]):
+        status = _corroborated_console_status(cm, network_statuses)
+        related = status is not None
         issues.append(Issue(
             id=f"JS_CONSOLE_{k+1}",
             category="browser",
             severity=Severity.WARNING,
             title=f"Console Error: {cm['text'][:100]}",
-            summary="A script explicitly logged an error to console.error().",
+            summary=(
+                "The browser console corroborates the failed HTTP resource request."
+                if related else "The browser reported a console error or failed assertion."
+            ),
             detail=f"Message: {cm['text']}\nLocation: {cm.get('location','')}",
-            how_it_happened="Application JavaScript (or a third-party script) executed `console.error()`. This often signals a caught-but-unhandled exception in an async handler, a rejected Promise that had no `.catch()`, or a failed analytics/widget initialization.",
+            how_it_happened=("Chromium emitted a native diagnostic for the resource response."
+                if related else "Application JavaScript (or a third-party script) executed `console.error()`. This often signals a caught-but-unhandled exception in an async handler, a rejected Promise that had no `.catch()`, or a failed analytics/widget initialization."),
             reproduction=f"Open {url} in DevTools, go to Console, reload the page.",
-            fix="Locate the source file and line from the location above, add proper error handling, and ensure fallback UI is rendered when non-critical integrations fail.",
+            fix=(
+                "Fix the failing resource response and rerun the browser check."
+                if related else "Locate the source file and line above and handle the reported error."
+            ),
+            extra={"url": cm["url"], "http_status": status} if related else {},
         ))
 
     # 3. Failed sub-resource requests
@@ -302,6 +347,7 @@ def run_browser_check(
             how_it_happened=_explain_resource_failure(status, rurl),
             reproduction=f"curl -sI {quote(rurl)}",
             fix=_fix_resource_failure(status, rtype),
+            extra={"url": rurl, "http_status": status},
         ))
 
     # 4. Page weight & heavy assets
@@ -396,6 +442,9 @@ def run_browser_check(
         "perf": perf,
         "screenshot": screenshot_path,
     }
+
+    if expected_text:
+        metrics["expected_text_visible"] = expected_text_visible
 
     has_crit = any(i.severity == Severity.CRITICAL for i in issues)
     has_err = any(i.severity == Severity.ERROR for i in issues)

@@ -44,6 +44,24 @@ def generate_markdown(report: TestReport) -> str:
         lines.append(report.ai_summary)
         lines.append("")
 
+    nav = report.metrics.get("navigation_expectation")
+    if nav:
+        status = nav["status"].replace("skipped", "not checked").capitalize()
+        lines.extend([
+            "## Expected browser location",
+            f"- **Result:** {status}",
+            f'- **Expected:** {nav["expected"]}',
+            f'- **Observed:** {nav["observed"] or "No browser location available"}',
+            "",
+        ])
+
+    text_check = report.metrics.get("visible_text_expectation")
+    if text_check:
+        status = {"passed": "Visible match found.", "failed": "No visible match found."}.get(
+            text_check["status"], "Not checked."
+        )
+        lines.extend(["## Expected visible text", f"- **Result:** {status}", ""])
+
     # Check suites summary
     lines.append("## Check Suites")
     lines.append("| Suite | Status | Duration | Issues |")
@@ -112,6 +130,9 @@ def generate_markdown(report: TestReport) -> str:
             lines.append(f"### {k}. [{sev}] {issue.title}")
             lines.append(f"- **Category:** `{issue.category}` | **ID:** `{issue.id}`")
             lines.append(f"- **Summary:** {issue.summary}")
+            observations = issue.extra.get("occurrences", 1)
+            if isinstance(observations, int) and observations > 1:
+                lines.append(f"- **Evidence:** Grouped from {observations} observations.")
             if issue.detail and issue.detail != issue.summary:
                 detail_block = issue.detail.replace("\n", "\n  > ")
                 lines.append(f"- **Detail:**\n  > {detail_block}")

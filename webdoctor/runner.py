@@ -28,6 +28,9 @@ from webdoctor.checks.security import run_security_check
 from webdoctor.checks.seo_a11y import run_seo_a11y_check
 from webdoctor.checks.links import run_links_check
 from webdoctor.checks.browser import run_browser_check
+from webdoctor.checks.navigation import (
+    evaluate_navigation, evaluate_visible_text, validate_expected_path, validate_expected_text,
+)
 from webdoctor.checks.monkey import run_monkey_check
 from webdoctor.checks.auth import perform_form_login, run_auth_audit_check
 from webdoctor.diagnostics.ai_engine import generate_ai_diagnosis
@@ -143,6 +146,8 @@ def run_diagnostics(
     url: str,
     *,
     browser_mode: bool = True,
+    expected_path: Optional[str] = None,
+    expected_text: Optional[str] = None,
     check_links: bool = True,
     ai: bool = True,
     ai_provider: str = "sandbox",
@@ -178,12 +183,24 @@ def run_diagnostics(
     Supports anonymous and authenticated testing, and any configured AI provider.
     """
     url = validate_target_url(url, allow_private=allow_private)
+    expected_path = validate_expected_path(expected_path, browser_mode, login, session_path)
+    expected_text = validate_expected_text(expected_text, browser_mode, login, session_path)
     ai_provider = (ai_provider or "sandbox").strip().lower()
     ai_model = ai_model or default_model_for_provider(ai_provider)
     cb = progress or _noop_progress
     start = time.perf_counter()
 
     report = TestReport(url=url, tool_version=TOOL_VERSION)
+
+    def record_navigation(observed_url=None, text_visible=None):
+        if expected_path:
+            result = evaluate_navigation(url, expected_path, observed_url)
+            report.check_results.append(result)
+            report.metrics["navigation_expectation"] = result.metrics
+        if expected_text:
+            result = evaluate_visible_text(text_visible)
+            report.check_results.append(result)
+            report.metrics["visible_text_expectation"] = result.metrics
 
     # 1. HTTP health check (anonymous probe first)
     cb("Probing HTTP & SSL health...", 0.05)
@@ -200,6 +217,7 @@ def run_diagnostics(
                 issues=[], metrics={"skipped_reason": "site_unreachable"},
                 notes="The target could not be reached; monkey interactions were not attempted.",
             ))
+        record_navigation()
         report.overall_status = CheckStatus.FAILED
         report.duration_ms = int((time.perf_counter() - start) * 1000)
         report.compute_summary()
@@ -335,6 +353,7 @@ def run_diagnostics(
         browser_result = run_browser_check(
             url, screenshot_dir=screenshot_dir, session_path=session_path,
             ignore_https_errors=insecure,
+            **({"expected_text": expected_text} if expected_text else {}),
         )
         report.check_results.append(browser_result)
         bm = browser_result.metrics or {}
@@ -345,6 +364,7 @@ def run_diagnostics(
             report.target_title = bm["page_title"]
         if bm.get("final_url"):
             report.final_url = bm["final_url"]
+        record_navigation(bm.get("final_url"), bm.get("expected_text_visible"))
 
     # 7b. Deterministic hard monkey test (browser chaos). Runs authenticated
     # when a session was captured above, and is always appended before scoring.

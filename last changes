@@ -236,3 +236,19 @@ Each subsequent entry records: file(s), change and reason, exact verification co
 - Reason: the user asked to continue the remaining backlog (`see what you can do`); no commit or push was requested for this batch.
 - Verification: `.venv\Scripts\python.exe -m pytest -q` — 100 passed; `.venv\Scripts\python.exe tests\test_all.py` — 22 tests OK; compileall, `git diff --check`, `node --check` and the 3.9/3.10/3.11 AST sweep (44 files) — PASS; added-line secret scan clean; no PDFs, sessions or generated reports in the repository. Mermaid CLI rendered `pipeline.png` at 1568x1496. Full local feature harness re-run after the core changes: all 9 scenarios PASS (broken/healthy/authenticated checks, demo, version/models, SDK, custom outputs, session reuse, AI compare fallback).
 - Result: PASS. Uncommitted; awaiting explicit commit/push instruction.
+
+## 2026-12-13 — website review and guided progress
+
+- Files: webdoctor/checks/{browser,http_check,links}.py, webdoctor/models.py, webdoctor/reporters/{html_report,markdown_report}.py, webdoctor/server/{templates/dashboard.html,static/dashboard.css,static/dashboard.js}, tests/{test_resource_grouping,test_dashboard}.py, README.md.
+- Group corroborated HTTP resource observations by exact URL and status, retain the original observations in per-suite JSON evidence, and preserve unrelated JavaScript errors separately. Show the observation count in the dashboard and text reports.
+- Give the dashboard an empty labeled URL entry, move optional settings out of the main path, and use a local explanation by default. The inspection stage and percentage match backend updates; animation respects reduced motion and stops on success or failure.
+- Verification: .venv/Scripts/python.exe -m pytest -q -p no:cacheprovider --basetemp NEW_TEMP_DIR tests/test_resource_grouping.py tests/test_scoring.py tests/test_http_accuracy.py tests/test_links_behavior.py tests/test_theme.py tests/test_dashboard.py -k 'not rejects_custom_ai_base_and_private_url and not rejects_dns_rebinding' — 35 PASS, 1 deselected.
+- Verification: local Chromium smoke of the dashboard on loopback (360px viewport, AI off, live 70% browser stage, reduced motion, 100% completion, one missing-image result, JSON download) — PASS. No external or authenticated targets.
+
+## 2026-12-13 — optional browser expectations
+
+- Files: webdoctor/checks/{browser,navigation}.py, webdoctor/{runner,server/app}.py, webdoctor/server/{templates/dashboard.html,static/dashboard.js}, webdoctor/reporters/{html_report,markdown_report}.py, tests/{test_navigation_expectation,test_dashboard}.py, README.md.
+- Added a same-origin final-path assertion and a separate exact visible-text assertion for anonymous visits. Neither opens an extra page or takes browser actions. The text result contains only the outcome; it does not copy the searched phrase or page contents. Browser unavailable is not checked, separate from a mismatch.
+- Regression verification: .venv/Scripts/python.exe -m pytest -q -p no:cacheprovider --basetemp NEW_TEMP_DIR tests/test_navigation_expectation.py tests/test_resource_grouping.py tests/test_scoring.py tests/test_http_accuracy.py tests/test_links_behavior.py tests/test_theme.py tests/test_dashboard.py tests/test_monkey.py -k 'not rejects_custom_ai_base_and_private_url and not rejects_dns_rebinding and not passes_session_to_authenticated_monkey' — 56 passed, 2 deselected.
+- Chromium dashboard smoke via temporary loopback redirect and Arabic heading — PASS at 390px; correct expected/observed paths, visible heading matched, no phrase in the result. Regression also verified hidden-text mismatch and no request to the separately supplied expected path. Existing monkey seed, action bounds and form guard were verified with local harmless fixtures; no POST reached the server.
+- node --check webdoctor/server/static/dashboard.js; git diff --check — PASS.

@@ -36,6 +36,7 @@ from webdoctor.reporters.json_report import generate_json
 from webdoctor.reporters.pdf_report import generate_pdf
 from webdoctor.diagnostics.ai_adapters import list_available_models
 from webdoctor.checks.auth import perform_form_login
+from webdoctor.checks.navigation import validate_expected_path, validate_expected_text
 from webdoctor.checks.monkey import validate_monkey_options
 
 log = logging.getLogger(__name__)
@@ -162,6 +163,8 @@ def _update_job(job_id: str, **updates) -> None:
 class DiagnoseRequest(BaseModel):
     url: str
     browser: bool = True
+    expected_path: Optional[str] = None
+    expected_text: Optional[str] = None
     links: bool = True
     ai: bool = True
     ai_provider: str = "sandbox"
@@ -273,6 +276,8 @@ def _background_run(job_id: str, req: DiagnoseRequest):
         report = run_diagnostics(
             req.url,
             browser_mode=req.browser,
+            expected_path=req.expected_path,
+            expected_text=req.expected_text,
             check_links=req.links,
             ai=req.ai,
             ai_provider=req.ai_provider,
@@ -374,6 +379,8 @@ def api_models():
 async def api_diagnose(req: DiagnoseRequest):
     try:
         validate_target_url(req.url)
+        validate_expected_path(req.expected_path, req.browser, req.login, req.session_json)
+        validate_expected_text(req.expected_text, req.browser, req.login, req.session_json)
     except ValueError as e:
         raise HTTPException(400, str(e))
     if req.ai_base:

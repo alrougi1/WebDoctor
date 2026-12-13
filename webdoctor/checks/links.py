@@ -130,6 +130,7 @@ def run_links_check(url: str, html: str, verify: bool = True) -> CheckResult:
             how_it_happened=_explain_link_failure(status, err, r["url"]),
             reproduction=f"curl -sI -o /dev/null -w 'HTTP %{{http_code}}\\n' {quote(r['url'])}",
             fix=_fix_link(status, r["url"], ref_kind),
+            extra={"url": r["url"], "http_status": status},
         ))
 
     checked = len(results)
